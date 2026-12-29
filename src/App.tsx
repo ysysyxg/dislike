@@ -56,7 +56,7 @@ import { compressImageToBase64 } from "./utils/image.ts";
 
 const STORAGE_KEY = "xie_guangkun_saved_v1";
 const PROVIDER_STORAGE_KEY = "xie_guangkun_provider_v1";
-const APP_VERSION = "V0.0.11";
+const APP_VERSION = "V0.0.13";
 const MAX_CONTEXT_CHARS = 12000;
 const MAX_INPUT_CHARS = 3000;
 const MAX_CORE_POINT_CHARS = 300;
@@ -1585,11 +1585,17 @@ export default function App() {
                     <span>
                       {mode === "comfort"
                         ? "让广坤开解开解"
-                        : mode === "news"
-                          ? "生成新闻评论"
-                          : mode === "comment"
-                            ? "生成评论回复"
-                            : "给我怼"}
+                        : tone === "praise"
+                          ? mode === "news"
+                            ? "生成夸夸热评"
+                            : mode === "comment"
+                              ? "生成夸夸回复"
+                              : "夸就完了"
+                          : mode === "news"
+                            ? "生成新闻评论"
+                            : mode === "comment"
+                              ? "生成评论回复"
+                              : "给我怼"}
                     </span>
                   )}
                 </button>
@@ -1738,11 +1744,17 @@ export default function App() {
                 <h2 className="mt-1.5 font-display text-2xl font-bold tracking-tight text-[#181715] sm:text-3xl">
                   {isGenerating
                     ? "广坤正在清嗓子叉腰……"
-                    : activeMeta.mode === "news"
-                      ? "三条热评方案"
-                      : activeMeta.mode === "comment"
-                        ? "三条回复方案"
-                        : "三条回怼方案"}
+                    : activeMeta.tone === "praise"
+                      ? activeMeta.mode === "news"
+                        ? "三条夸夸热评"
+                        : activeMeta.mode === "comment"
+                          ? "三条夸夸回复"
+                          : "三条夸夸方案"
+                      : activeMeta.mode === "news"
+                        ? "三条热评方案"
+                        : activeMeta.mode === "comment"
+                          ? "三条回复方案"
+                          : "三条回怼方案"}
                 </h2>
                 {!isGenerating && activeMeta.sourceTitle && (
                   <p className="mt-2 text-xs text-[#6B665D]">

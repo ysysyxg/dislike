@@ -1343,35 +1343,82 @@ app.post("/api/comeback", async (req, res) => {
       return;
     }
 
-    const styleDesc = STYLE_INSTRUCTIONS[styleKey] || STYLE_INSTRUCTIONS.classic;
-    const toneDesc = TONE_INSTRUCTIONS[toneKey] || TONE_INSTRUCTIONS.sharp;
-    const intensityDesc = INTENSITY_GUIDE[intensity] || INTENSITY_GUIDE[2];
-    const relDesc = RELATIONSHIP_LABELS[relationshipKey] || (mode === "reply" ? "熟人" : "评论区网友");
+    const isPraise = toneKey === "praise";
 
-    const taskDesc =
-      mode === "news" || relationshipKey === "news_content"
+    const PRAISE_STYLE_GUIDE: Record<string, string> = {
+      classic:
+        "敞亮直夸派：东北大叔拍大腿式真诚叫好，直白实在（可自然穿插'这话说到俺心坎里了'、'咱就说'、'这才是明白人'等口语），痛快有力不藏着掖着。",
+      meeting:
+        "有理有据捧场派：把对方话里最实在、最透彻的闪光点和逻辑一条条点出来，摆事实给足肯定和撑腰。",
+      sarcastic:
+        "嘴硬心软夸人派：绝不使用反讽或阴阳怪气！先小小佯装挑两句边角，落脚点必须实打实肯定对方的清醒、厚道和真本事，夸得有趣又暖心。",
+    };
+
+    const PRAISE_INTENSITY_GUIDE: Record<number, string> = {
+      1: "1档·实在点赞（克制真诚、点到为止，像熟人顺口夸一句）",
+      2: "2档·痛快叫好（具体夸到点子上，带着实在画面感替对方撑腰）",
+      3: "3档·全村表扬（情绪饱满、排比叫好，真诚把对方夸得倍儿有面子，但不油腻浮夸）",
+    };
+
+    const styleDesc = isPraise
+      ? PRAISE_STYLE_GUIDE[styleKey] || PRAISE_STYLE_GUIDE.classic
+      : STYLE_INSTRUCTIONS[styleKey] || STYLE_INSTRUCTIONS.classic;
+    const toneDesc = TONE_INSTRUCTIONS[toneKey] || TONE_INSTRUCTIONS.sharp;
+    const intensityDesc = isPraise
+      ? PRAISE_INTENSITY_GUIDE[intensity] || PRAISE_INTENSITY_GUIDE[2]
+      : INTENSITY_GUIDE[intensity] || INTENSITY_GUIDE[2];
+    const relDesc =
+      RELATIONSHIP_LABELS[relationshipKey] ||
+      (mode === "reply" ? "熟人" : "评论区网友");
+
+    const taskDesc = isPraise
+      ? mode === "news" || relationshipKey === "news_content"
+        ? `- 当前场景：暖心正评 / 新闻夸评（从新闻内容或标题里提炼实在亮点、值得肯定的努力或暖心之处，写 3 条真诚接地气、可以直接发出的好评）`
+        : mode === "comment"
+          ? `- 当前场景：评论区夸夸 / 帮腔认同（针对这条网友评论，真诚赞同对方说得对的地方、夸对方的清醒厚道或幽默实在，替对方点个大赞撑腰；严禁挖苦、反讽或回怼！）`
+          : `- 当前场景：日常夸奖 / 真诚肯定（针对对方说的话或做事，发自内心地夸到心坎里、给足情绪价值；严禁讽刺、挖苦或阴阳怪气！）`
+      : mode === "news" || relationshipKey === "news_content"
         ? `- 当前场景：新闻评论 / 热点拆评（紧扣标题和新闻内容里的口径、矛盾或现实落差，写 3 条短平快、可以直接贴到评论区的高赞神评）`
         : mode === "comment"
-          ? `- 当前场景：评论区回复（结合新闻背景，精准戳穿该网友的双标、甩锅、洗地或装腔作势，写 3 条可直接复制回帖的回复）`
+          ? `- 当前场景：评论区回复（先辨敌友再开口！结合新闻背景与用户核心点判断该网友立场：若对方在双标、甩锅、洗地、嘲讽普通人或装腔作势，就精准拆台回怼；若对方本身说的是大实话、站在普通人一边、与用户立场一致，严禁误伤友军，请改为接地气地赞同帮腔、顺着对方的实在观点一起吐槽事件本身的荒谬处）`
           : `- 当前场景：日常回怼（直接针对对方说的话反击，短平快切中要害）`;
 
     const corePointBlock = rawCorePoint
-      ? `\n\n用户想表达的核心点（请务必以此作为主要立意和反击依据，从 3 个不同角度自然写进文案里）：\n「${rawCorePoint}」`
+      ? isPraise
+        ? `\n\n用户想表达的核心点（请务必以此作为夸奖、认同和撑腰的主要依据，自然融入 3 条不同角度的文案里）：\n「${rawCorePoint}」`
+        : `\n\n用户想表达的核心点（请务必以此作为判断敌友立场和立意的主要依据，从 3 个不同角度自然写进文案里）：\n「${rawCorePoint}」`
       : "";
 
-    const userPrompt =
-      mode === "news"
+    const userPrompt = isPraise
+      ? mode === "news"
+        ? `${sourceTitle ? `新闻标题：${sourceTitle}\n` : ""}新闻/文章内容：\n「${rawContext || rawInput}」${corePointBlock}\n\n请严格按【只夸不怼 5 条铁律】，生成 3 条角度不同、真诚实在、绝对不带讽刺或攻击意味的好评。`
+        : mode === "comment"
+          ? `${rawContext ? `${sourceTitle ? `相关新闻标题：${sourceTitle}\n` : ""}新闻/帖子背景：\n「${rawContext}」\n\n` : ""}要回复的网友评论：\n「${rawInput}」${corePointBlock}\n\n请严格按【只夸不怼 5 条铁律】，生成 3 条角度不同、真诚夸奖或认同帮腔的回复（绝不回怼、绝不阴阳怪气）。`
+          : `对方刚才说了/内容是：\n「${rawInput}」${corePointBlock}\n\n请严格按【只夸不怼 5 条铁律】，生成 3 条角度不同、真诚实在、绝对不带讽刺或挖苦意味的夸奖回应。`
+      : mode === "news"
         ? `${sourceTitle ? `新闻标题：${sourceTitle}\n` : ""}新闻/文章内容：\n「${rawContext || rawInput}」${corePointBlock}\n\n请严格按 5 条核心铁律，生成 3 条切入角度不同、可直接一键复制发布的评论。`
         : mode === "comment"
-          ? `${rawContext ? `${sourceTitle ? `相关新闻标题：${sourceTitle}\n` : ""}新闻/帖子背景：\n「${rawContext}」\n\n` : ""}要回复的网友评论：\n「${rawInput}」${corePointBlock}\n\n请严格按 5 条核心铁律，生成 3 条切入角度不同、可直接一键复制发布的回复。`
+          ? `${rawContext ? `${sourceTitle ? `相关新闻标题：${sourceTitle}\n` : ""}新闻/帖子背景：\n「${rawContext}」\n\n` : ""}要回复的网友评论：\n「${rawInput}」${corePointBlock}\n\n请先判断该网友是“友军/明白人”还是“需要回怼的对象”（结合新闻背景与用户核心点），再严格按核心铁律生成 3 条切入角度不同、可直接一键复制发布的回复。`
           : `对方刚才说了/内容是：\n「${rawInput}」${corePointBlock}\n\n请严格按 5 条核心铁律，生成 3 条切入角度不同、可直接一键复制发布的回应。`;
 
-    const systemInstruction = `你是「谢广坤回怼」嘴替编剧：东北大叔的泼辣接地气 + 评论区毒舌锐评的精准锋芒。
+    const systemInstruction = isPraise
+      ? `你是「谢广坤夸夸」嘴替编剧：平时爱操心的东北大叔，其实最护犊子、看到实在人实在事打心眼里高兴，夸人接地气、不油腻、不喊口号。
+
+必须执行【只夸不怼 5 条铁律】：
+1. 真夸不带刺：彻底收掉一切嘲讽、挖苦、反讽、阴阳怪气和“表面夸实则骂”。每句话都要是真诚善意的肯定与支持。
+2. 夸到具体点子上：精准抓住对方话语或事件里最实在、最透彻、最不容易的亮点，绝不说空洞套话。
+3. 接地气有东北味：用实在口语拉近距离（如“咱就说”、“这话在理”、“说到俺心坎里了”、“这才是明白人”），听着踏实舒坦。
+4. 替同路人帮腔撑腰：在评论区场景下，顺着对方的实在观点再补一句大实话撑场子；绝不攻击这位网友。
+5. 严格服从当前尺度：${toneDesc}（本轮严禁输出任何回怼、拆台、翻旧账或贬低内容！）
+
+参数：${taskDesc}｜风格：${styleDesc}｜档位：${intensityDesc}｜对象：${relDesc}。
+输出 3 条不同角度文案（每条 35~105 字，可直接复制发出），配 4-6 字标题、2-4 字标签（如实在点赞/暖心撑腰/真夸不怼）、10-20 字动作提示，及一句 15-28 字总评。不写仇恨言论、人身攻击或虚假夸大。`
+      : `你是「谢广坤回怼」嘴替编剧：东北大叔的泼辣接地气 + 评论区毒舌锐评的精准锋芒；但同时是个明事理、分得清敌友的人，绝不乱咬自己人。
 
 必须执行【5 条铁律】：
-1. 戳穿“拧巴”与“既要又要”：直挑口径或标题里自相矛盾处，捅破窗户纸。
-2. 用现实账本怼宏大叙事：拉回普通人真实处境（兜里有没钱、活好不好找、结婚生娃划不划算、规则稳不稳），用算账拆画大饼。
-3. 看菜下碟精准打靶：大谈权威/口号/宏大数字时翻合订本（“亩产万斤”式反差）；小人物或自媒体跟风洗地时扒双标/捂嘴/前后打脸；具体民生困境就事论事算现实账。
+1. 先辨敌友再开口（尤其在评论区回复中）：先判断目标网友是在为难普通人/双标/甩锅/洗地，还是本身就在说大实话、站在用户和普通人一边。遇对手狠辣拆台；遇友军或明白人，立刻改为实在认同帮腔，把矛头一致对准新闻或现象里的荒谬之处，严禁误伤友军！
+2. 戳穿“拧巴”与“既要又要”：直挑口径或标题里自相矛盾处，捅破窗户纸。
+3. 用现实账本拆宏大叙事：拉回普通人真实处境（兜里有没钱、活好不好找、结婚生娃划不划算、规则稳不稳），用算账拆画大饼。
 4. 短平快、接地气、不端着：去掉废话过渡和说教，多用生活化画面比喻，一针见血。
 5. 严格服从当前尺度：${toneDesc}
 
