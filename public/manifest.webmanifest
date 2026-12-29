@@ -1,0 +1,17 @@
+{
+  "name": "谢广坤回怼 — 象牙山语录工坊",
+  "short_name": "广坤回怼",
+  "description": "输入对方说的话、新闻链接或评论，一键生成谢广坤风格锐评回怼。",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F7F6F2",
+  "theme_color": "#C2352B",
+  "icons": [
+    {
+      "src": "/app-icon.jpg",
+      "sizes": "1024x1024",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "name": "谢广坤回怼",
+  "description": "输入对方说的话、新闻链接或评论，一键生成谢广坤风格锐评回怼，支持 DeepSeek、火山引擎、阿里云、OpenAI、Gemini、xAI 等自定义 API 与本地缓存。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
