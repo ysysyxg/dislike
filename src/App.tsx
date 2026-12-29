@@ -53,7 +53,7 @@ import { compressImageToBase64 } from "./utils/image.ts";
 
 const STORAGE_KEY = "xie_guangkun_saved_v1";
 const PROVIDER_STORAGE_KEY = "xie_guangkun_provider_v1";
-const APP_VERSION = "V0.0.09";
+const APP_VERSION = "V0.0.10";
 const MAX_CONTEXT_CHARS = 12000;
 const MAX_INPUT_CHARS = 3000;
 const MAX_CORE_POINT_CHARS = 300;
