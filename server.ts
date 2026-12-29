@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import dns from "dns/promises";
 import "dotenv/config";
 import express from "express";
@@ -12,6 +13,7 @@ const __dirname = path.dirname(__filename);
 
 const PORT = 3000;
 const app = express();
+app.set("trust proxy", true);
 app.use(express.json({ limit: "8mb" }));
 app.use((_req, res, next) => {
   res.setHeader(
@@ -1920,6 +1922,129 @@ app.post("/api/test-provider", async (req, res) => {
     console.error("Error in /api/test-provider:", message);
     res.status(400).json({ error: `连接测试失败：${message.slice(0, 140)}` });
   }
+});
+
+const VISITOR_WINDOW_MS = 30 * 60 * 1000; // 30 minutes
+const VISITOR_MAX_HASHES = 50_000;
+const VISITOR_DATA_DIR = path.join(__dirname, "data");
+const VISITOR_DATA_FILE = path.join(VISITOR_DATA_DIR, "visitor-stats.json");
+
+interface VisitorStatsState {
+  total: number;
+  salt: string;
+  recentHashes: Record<string, number>;
+}
+
+function loadVisitorStats(): VisitorStatsState {
+  try {
+    if (fs.existsSync(VISITOR_DATA_FILE)) {
+      const parsed = JSON.parse(
+        fs.readFileSync(VISITOR_DATA_FILE, "utf8")
+      ) as Partial<VisitorStatsState>;
+      if (
+        typeof parsed.total === "number" &&
+        Number.isFinite(parsed.total) &&
+        parsed.total >= 0 &&
+        typeof parsed.salt === "string" &&
+        parsed.salt.length >= 16 &&
+        parsed.recentHashes &&
+        typeof parsed.recentHashes === "object"
+      ) {
+        return {
+          total: Math.floor(parsed.total),
+          salt: parsed.salt,
+          recentHashes: parsed.recentHashes,
+        };
+      }
+    }
+  } catch (err) {
+    console.warn("Failed to load visitor stats, starting fresh:", err);
+  }
+  return {
+    total: 0,
+    salt: crypto.randomBytes(24).toString("hex"),
+    recentHashes: {},
+  };
+}
+
+const visitorStats: VisitorStatsState = loadVisitorStats();
+
+function pruneExpiredVisitorHashes(now: number): boolean {
+  let changed = false;
+  const entries = Object.entries(visitorStats.recentHashes);
+  for (const [hash, ts] of entries) {
+    if (typeof ts !== "number" || now - ts >= VISITOR_WINDOW_MS) {
+      delete visitorStats.recentHashes[hash];
+      changed = true;
+    }
+  }
+  const remaining = Object.entries(visitorStats.recentHashes);
+  if (remaining.length > VISITOR_MAX_HASHES) {
+    remaining.sort((a, b) => a[1] - b[1]);
+    const overflow = remaining.length - VISITOR_MAX_HASHES;
+    for (let i = 0; i < overflow; i++) {
+      delete visitorStats.recentHashes[remaining[i][0]];
+    }
+    changed = true;
+  }
+  return changed;
+}
+
+function saveVisitorStats(): void {
+  try {
+    fs.mkdirSync(VISITOR_DATA_DIR, { recursive: true });
+    const tmpFile = `${VISITOR_DATA_FILE}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(visitorStats), "utf8");
+    fs.renameSync(tmpFile, VISITOR_DATA_FILE);
+  } catch (err) {
+    console.warn("Failed to persist visitor stats:", err);
+  }
+}
+
+function getClientIp(req: express.Request): string {
+  const forwarded = req.headers["x-forwarded-for"];
+  if (typeof forwarded === "string" && forwarded.trim()) {
+    const first = forwarded.split(",")[0]?.trim();
+    if (first) return first;
+  } else if (Array.isArray(forwarded) && forwarded[0]?.trim()) {
+    const first = forwarded[0].split(",")[0]?.trim();
+    if (first) return first;
+  }
+  return (req.ip || req.socket.remoteAddress || "unknown").trim();
+}
+
+function hashVisitorIp(ip: string): string {
+  const normalized = ip.startsWith("::ffff:") ? ip.slice(7) : ip;
+  return crypto
+    .createHash("sha256")
+    .update(`${visitorStats.salt}:${normalized}`)
+    .digest("hex")
+    .slice(0, 32);
+}
+
+app.get("/api/visits", (_req, res) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+  res.json({ total: visitorStats.total });
+});
+
+app.post("/api/visit", (req, res) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+  const now = Date.now();
+  const pruned = pruneExpiredVisitorHashes(now);
+  const ipHash = hashVisitorIp(getClientIp(req));
+  const lastSeen = visitorStats.recentHashes[ipHash];
+
+  let counted = false;
+  if (typeof lastSeen !== "number" || now - lastSeen >= VISITOR_WINDOW_MS) {
+    visitorStats.total += 1;
+    visitorStats.recentHashes[ipHash] = now;
+    counted = true;
+    saveVisitorStats();
+  } else if (pruned) {
+    saveVisitorStats();
+  }
+
+  res.json({ total: visitorStats.total, counted });
 });
 
 async function startServer() {

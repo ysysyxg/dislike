@@ -16,6 +16,7 @@ import { ModelSettingsModal } from "./components/ModelSettingsModal.tsx";
 import { OcrButton } from "./components/OcrButton.tsx";
 import { PasteButton } from "./components/PasteButton.tsx";
 import { VoiceInputButton } from "./components/VoiceInputButton.tsx";
+import { MEME_GALLERY } from "./data/memes.ts";
 import {
   INTENSITY_LABELS,
   MODE_OPTIONS,
@@ -52,11 +53,10 @@ import { compressImageToBase64 } from "./utils/image.ts";
 
 const STORAGE_KEY = "xie_guangkun_saved_v1";
 const PROVIDER_STORAGE_KEY = "xie_guangkun_provider_v1";
-const APP_VERSION = "V0.0.04";
+const APP_VERSION = "V0.0.09";
 const MAX_CONTEXT_CHARS = 12000;
 const MAX_INPUT_CHARS = 3000;
 const MAX_CORE_POINT_CHARS = 300;
-const PORTRAIT_URL = "/src/assets/images/uncle_portrait_1798507464326.jpg";
 const COURTYARD_URL = "/src/assets/images/courtyard_banner_1798507463661.jpg";
 
 type SavedProviderMap = Partial<
@@ -167,13 +167,33 @@ export default function App() {
   const [isClipboardModalOpen, setIsClipboardModalOpen] = useState(false);
 
   const [portraitFailed, setPortraitFailed] = useState(false);
+  const [memeIndex, setMemeIndex] = useState<number>(() =>
+    Math.floor(Math.random() * MEME_GALLERY.length)
+  );
   const [bannerFailed, setBannerFailed] = useState(false);
+  const [visitorCount, setVisitorCount] = useState<number | null>(null);
 
   const resultsSectionRef = useRef<HTMLElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const articleUrlInputRef = useRef<HTMLInputElement | null>(null);
   const contextTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const corePointTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const visitReportedRef = useRef(false);
+
+  useEffect(() => {
+    if (visitReportedRef.current) return;
+    visitReportedRef.current = true;
+    fetch("/api/visit", { method: "POST" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { total?: number } | null) => {
+        if (typeof data?.total === "number" && Number.isFinite(data.total)) {
+          setVisitorCount(data.total);
+        }
+      })
+      .catch(() => {
+        // Ignore transient network errors for visitor stats
+      });
+  }, []);
 
   useEffect(() => {
     try {
@@ -787,11 +807,9 @@ export default function App() {
               <p className="text-xs font-medium tracking-wider text-[#5F5B53]">
                 象牙山语录工坊 · 理直气壮研究所
               </p>
-              <h1
-                className="mt-3 font-display text-[clamp(2.25rem,4.5vw,3.5rem)] leading-[1.15] font-black tracking-tight text-[#181715]"
-                style={{ textWrap: "balance" }}
-              >
-                被怼别忍着，广坤替你讲理。
+              <h1 className="mt-3 font-display text-[clamp(2.25rem,4.5vw,3.5rem)] leading-[1.2] font-black tracking-tight text-[#181715]">
+                <span className="inline-block whitespace-nowrap">被怼别忍着，</span>
+                <span className="inline-block whitespace-nowrap">广坤替你讲理。</span>
               </h1>
               <p className="mt-4 max-w-xl text-[15px] leading-relaxed text-[#5F5B53]">
                 支持日常回怼、读取新闻网页写热评、以及结合热点回复评论区网友。可自定义主流大模型接口，一键复制即发。
@@ -1413,7 +1431,7 @@ export default function App() {
 
           <div className="flex flex-col lg:col-span-5">
             <figure className="flex h-full flex-col bg-white border border-[#E4E0D8] p-4 sm:p-5">
-              <div className="relative flex-1 overflow-hidden bg-[#F7F6F2] min-h-[340px]">
+              <div className="relative flex flex-1 items-center justify-center overflow-hidden bg-[#F7F6F2] p-4 min-h-[340px]">
                 {portraitFailed ? (
                   <div className="flex h-full w-full flex-col items-center justify-center bg-[#EFECE6] p-8 text-center">
                     <span className="seal-stamp px-3 py-1.5 text-lg font-bold">
@@ -1427,21 +1445,55 @@ export default function App() {
                     </p>
                   </div>
                 ) : (
-                  <img
-                    src={PORTRAIT_URL}
-                    alt="插画：叉腰瞪眼准备讲理的东北大叔谢广坤漫画肖像"
-                    referrerPolicy="no-referrer"
-                    onError={() => setPortraitFailed(true)}
-                    className="h-full w-full object-cover object-top"
-                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPortraitFailed(false);
+                      setMemeIndex((prev) => {
+                        if (MEME_GALLERY.length <= 1) return prev;
+                        let next = prev;
+                        while (next === prev) {
+                          next = Math.floor(Math.random() * MEME_GALLERY.length);
+                        }
+                        return next;
+                      });
+                    }}
+                    title={`点击随机切换谢广坤表情（共 ${MEME_GALLERY.length} 张）`}
+                    className="flex h-full w-full items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C2352B]"
+                  >
+                    <img
+                      src={MEME_GALLERY[memeIndex].src}
+                      alt={MEME_GALLERY[memeIndex].caption}
+                      onError={() => setPortraitFailed(true)}
+                      className="max-h-[460px] w-full object-contain"
+                    />
+                  </button>
                 )}
               </div>
               <figcaption className="mt-3.5 flex items-baseline justify-between gap-4 border-t border-[#EFECE6] pt-3">
-                <span className="text-xs text-[#5F5B53]">
-                  图一 · 象牙山理直气壮总指挥
-                </span>
+                <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1 text-xs text-[#5F5B53]">
+                  <span className="truncate">{MEME_GALLERY[memeIndex].caption}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPortraitFailed(false);
+                      setMemeIndex((prev) => {
+                        if (MEME_GALLERY.length <= 1) return prev;
+                        let next = prev;
+                        while (next === prev) {
+                          next = Math.floor(Math.random() * MEME_GALLERY.length);
+                        }
+                        return next;
+                      });
+                    }}
+                    title={`随机切换（共 ${MEME_GALLERY.length} 张）`}
+                    className="shrink-0 text-[#736E64] underline underline-offset-4 hover:text-[#C2352B] cursor-pointer"
+                  >
+                    换一张
+                  </button>
+                </div>
                 <span className="seal-stamp px-2 py-0.5 text-[11px] font-bold shrink-0">
-                  不服来辩
+                  {MEME_GALLERY[memeIndex].stamp}
                 </span>
               </figcaption>
             </figure>
@@ -1726,13 +1778,23 @@ export default function App() {
 
       <footer className="border-t border-[#E4E0D8] bg-[#F2EFE9]">
         <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-3 px-5 py-8 text-xs text-[#6B665D] sm:flex-row sm:items-center sm:px-8">
-          <p className="flex items-baseline gap-2.5 font-display text-sm font-bold text-[#181715]">
-            <span>谢广坤回怼</span>
+          <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+            <span className="font-display text-sm font-bold text-[#181715]">
+              谢广坤回怼
+            </span>
             <span className="font-sans text-xs font-normal text-[#736E64] tabular-nums">
               {APP_VERSION}
             </span>
-          </p>
-          <p>本站不记录用户的 API Key 与对话内容 · 纯属喜剧娱乐创作，仅供开心解压。</p>
+            {visitorCount !== null && (
+              <>
+                <span aria-hidden="true" className="text-[#C8C2B5]">·</span>
+                <span className="font-sans text-xs font-normal text-[#736E64] tabular-nums">
+                  累计访客 {visitorCount.toLocaleString("zh-CN")}
+                </span>
+              </>
+            )}
+          </div>
+          <p>本站不记录用户的 API Key 与对话内容 · 访客 IP 仅做单向哈希去重，不保存原地址。</p>
         </div>
       </footer>
 
