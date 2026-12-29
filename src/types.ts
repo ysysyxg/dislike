@@ -1,4 +1,4 @@
-export type StudioMode = "reply" | "news" | "comment";
+export type StudioMode = "reply" | "news" | "comment" | "comfort";
 
 export type ComebackStyle = "classic" | "meeting" | "sarcastic";
 
@@ -34,6 +34,24 @@ export interface ComebackReply {
 export interface ComebackResponse {
   summary: string;
   replies: ComebackReply[];
+}
+
+export interface ComfortMethodCard {
+  id: string;
+  title: string;
+  institution: string;
+  sourceTitle: string;
+  sourceUrl: string;
+  steps: string[];
+  tip: string;
+}
+
+export interface ComfortResponse {
+  isCrisis?: boolean;
+  crisisType?: "self_harm" | "harm_others" | null;
+  opening: string;
+  reframe: string;
+  methods: ComfortMethodCard[];
 }
 
 export interface SavedComeback extends ComebackReply {

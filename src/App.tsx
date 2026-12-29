@@ -12,10 +12,12 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ClipboardPermissionModal } from "./components/ClipboardPermissionModal.tsx";
 import { ComebackCard } from "./components/ComebackCard.tsx";
+import { ComfortResultView } from "./components/ComfortResultView.tsx";
 import { ModelSettingsModal } from "./components/ModelSettingsModal.tsx";
 import { OcrButton } from "./components/OcrButton.tsx";
 import { PasteButton } from "./components/PasteButton.tsx";
 import { VoiceInputButton } from "./components/VoiceInputButton.tsx";
+import { COMFORT_STARTERS } from "./data/evidenceMethods.ts";
 import { MEME_GALLERY } from "./data/memes.ts";
 import {
   INTENSITY_LABELS,
@@ -34,6 +36,7 @@ import type {
   ComebackReply,
   ComebackResponse,
   ComebackStyle,
+  ComfortResponse,
   RelationshipType,
   SavedComeback,
   ScenarioPreset,
@@ -53,7 +56,7 @@ import { compressImageToBase64 } from "./utils/image.ts";
 
 const STORAGE_KEY = "xie_guangkun_saved_v1";
 const PROVIDER_STORAGE_KEY = "xie_guangkun_provider_v1";
-const APP_VERSION = "V0.0.10";
+const APP_VERSION = "V0.0.11";
 const MAX_CONTEXT_CHARS = 12000;
 const MAX_INPUT_CHARS = 3000;
 const MAX_CORE_POINT_CHARS = 300;
@@ -138,6 +141,9 @@ export default function App() {
   const [copiedAll, setCopiedAll] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [result, setResult] = useState<ComebackResponse | null>(null);
+  const [comfortInput, setComfortInput] = useState("");
+  const [comfortInterim, setComfortInterim] = useState("");
+  const [comfortResult, setComfortResult] = useState<ComfortResponse | null>(null);
   const [activePrompt, setActivePrompt] = useState<string>("");
   const [activeMeta, setActiveMeta] = useState<{
     mode: StudioMode;
@@ -178,6 +184,7 @@ export default function App() {
   const articleUrlInputRef = useRef<HTMLInputElement | null>(null);
   const contextTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const corePointTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const comfortTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const visitReportedRef = useRef(false);
 
   useEffect(() => {
@@ -625,6 +632,65 @@ export default function App() {
     }
   };
 
+  const generateComfort = async (overrideText?: string) => {
+    const targetText = (overrideText ?? comfortInput).trim();
+    if (!targetText) {
+      setErrorMsg("先跟广坤叔说说让你烦心或低落的事吧。");
+      comfortTextareaRef.current?.focus();
+      return;
+    }
+
+    setErrorMsg(null);
+    setIsGenerating(true);
+    try {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      if (providerConfig.apiKey.trim()) {
+        headers["x-custom-api-key"] = providerConfig.apiKey.trim();
+      }
+      const response = await fetch("/api/comfort", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          input: targetText,
+          provider: providerConfig.apiKey.trim() ? providerConfig.provider : "",
+          model: providerConfig.model,
+          baseUrl:
+            providerConfig.provider === "custom" ? providerConfig.baseUrl : "",
+        }),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | (ComfortResponse & { error?: string })
+        | null;
+      if (!response.ok || !data || !data.opening) {
+        if (response.status === 400 && data?.error?.includes("模型设置")) {
+          setIsSettingsOpen(true);
+        }
+        throw new Error(data?.error || "暂时没生成成功，请稍后再试。");
+      }
+      setComfortResult({
+        isCrisis: Boolean(data.isCrisis),
+        crisisType: data.crisisType || null,
+        opening: data.opening,
+        reframe: data.reframe || "",
+        methods: Array.isArray(data.methods) ? data.methods : [],
+      });
+      window.setTimeout(() => {
+        resultsSectionRef.current?.scrollIntoView({
+          behavior: "smooth",
+          block: "nearest",
+        });
+      }, 60);
+    } catch (err: unknown) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "网络开小差了，请稍后再试。"
+      );
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
   const handleModeChange = (nextMode: StudioMode) => {
     setMode(nextMode);
     setErrorMsg(null);
@@ -632,7 +698,10 @@ export default function App() {
       setRelationship("news_content");
     } else if (nextMode === "comment") {
       setRelationship("netizen");
-    } else if (relationship === "netizen" || relationship === "news_content") {
+    } else if (
+      nextMode === "reply" &&
+      (relationship === "netizen" || relationship === "news_content")
+    ) {
       setRelationship("friend");
     }
   };
@@ -819,11 +888,15 @@ export default function App() {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                void generateComeback();
+                if (mode === "comfort") {
+                  void generateComfort();
+                } else {
+                  void generateComeback();
+                }
               }}
               className="mt-8 bg-white border border-[#E4E0D8] p-6 sm:p-7"
             >
-              <div className="mb-6 grid grid-cols-3 gap-1 bg-[#F2EFE9] p-1">
+              <div className="mb-6 grid grid-cols-2 gap-1 bg-[#F2EFE9] p-1 sm:grid-cols-4">
                 {MODE_OPTIONS.map((opt) => (
                   <button
                     key={opt.key}
@@ -1088,7 +1161,90 @@ export default function App() {
                 </div>
               )}
 
-              {mode !== "news" && (
+              {mode === "comfort" && (
+                <div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label
+                      htmlFor="comfort-input"
+                      className="text-sm font-semibold text-[#181715]"
+                    >
+                      说说让你烦心或低落的事
+                    </label>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {comfortInput && (
+                        <button
+                          type="button"
+                          onClick={() => setComfortInput("")}
+                          className="text-xs text-[#736E64] hover:text-[#C2352B] cursor-pointer"
+                        >
+                          清空
+                        </button>
+                      )}
+                      <VoiceInputButton
+                        onTranscript={(text) => {
+                          setErrorMsg(null);
+                          setComfortInput((prev) => {
+                            const base = prev.trim();
+                            const next = base ? `${base}，${text}` : text;
+                            return next.slice(0, MAX_INPUT_CHARS);
+                          });
+                        }}
+                        onInterim={(text) => setComfortInterim(text)}
+                        onError={(msg) => setErrorMsg(msg)}
+                        onFallbackFocus={() => comfortTextareaRef.current?.focus()}
+                      />
+                      <span className="text-xs text-[#736E64] tabular-nums">
+                        {comfortInput.length} / {MAX_INPUT_CHARS}
+                      </span>
+                    </div>
+                  </div>
+                  <textarea
+                    id="comfort-input"
+                    ref={comfortTextareaRef}
+                    value={comfortInput}
+                    onChange={(e) => {
+                      setComfortInput(e.target.value.slice(0, MAX_INPUT_CHARS));
+                      if (errorMsg) setErrorMsg(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                        e.preventDefault();
+                        void generateComfort();
+                      }
+                    }}
+                    rows={4}
+                    placeholder="工作压力、和人闹别扭、心里堵得慌都可以随便唠，也支持点「语音输入」直接说……"
+                    className="mt-3 w-full resize-none border border-[#D8D3C9] bg-[#FBFBF9] px-4 py-3 text-[15px] leading-relaxed text-[#181715] placeholder:text-[#9A9488] focus:border-[#C2352B] focus:bg-white focus:outline-none"
+                  />
+                  {comfortInterim && (
+                    <p className="mt-1.5 text-xs text-[#C2352B]">
+                      正在识别：{comfortInterim}
+                    </p>
+                  )}
+                  <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-[#6B665D]">
+                    <span>快捷说说：</span>
+                    {COMFORT_STARTERS.map((starter) => (
+                      <button
+                        key={starter.label}
+                        type="button"
+                        onClick={() => {
+                          setComfortInput(starter.text);
+                          setErrorMsg(null);
+                        }}
+                        className="underline underline-offset-4 hover:text-[#C2352B] cursor-pointer"
+                      >
+                        {starter.label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="mt-4 border-t border-[#EFECE6] pt-3.5 text-xs leading-relaxed text-[#736E64]">
+                    仅给出 WHO / NHS / APA / 国家卫健委等权威机构公开的循证调适方法，严禁编造出处或给出有害建议；本功能不能替代专业医疗诊断，如有需要可免费拨打心理援助热线{" "}
+                    <strong className="text-[#181715] tabular-nums">12356</strong>。
+                  </p>
+                </div>
+              )}
+
+              {mode !== "news" && mode !== "comfort" && (
                 <div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <label
@@ -1156,174 +1312,178 @@ export default function App() {
                 </div>
               )}
 
-              <div className="mt-5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label
-                    htmlFor="core-point-input"
-                    className="text-xs font-medium text-[#5F5B53]"
-                  >
-                    我想表达的核心点（可选，留空则常规生成）
-                  </label>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {corePoint && (
-                      <button
-                        type="button"
-                        onClick={() => setCorePoint("")}
-                        className="text-xs text-[#736E64] hover:text-[#C2352B] cursor-pointer"
+              {mode !== "comfort" && (
+                <>
+                  <div className="mt-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label
+                        htmlFor="core-point-input"
+                        className="text-xs font-medium text-[#5F5B53]"
                       >
-                        清空
-                      </button>
-                    )}
-                    <VoiceInputButton
-                      onTranscript={(text) => {
-                        setErrorMsg(null);
-                        setCorePoint((prev) => {
-                          const base = prev.trim();
-                          const next = base ? `${base}，${text}` : text;
-                          return next.slice(0, MAX_CORE_POINT_CHARS);
-                        });
+                        我想表达的核心点（可选，留空则常规生成）
+                      </label>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {corePoint && (
+                          <button
+                            type="button"
+                            onClick={() => setCorePoint("")}
+                            className="text-xs text-[#736E64] hover:text-[#C2352B] cursor-pointer"
+                          >
+                            清空
+                          </button>
+                        )}
+                        <VoiceInputButton
+                          onTranscript={(text) => {
+                            setErrorMsg(null);
+                            setCorePoint((prev) => {
+                              const base = prev.trim();
+                              const next = base ? `${base}，${text}` : text;
+                              return next.slice(0, MAX_CORE_POINT_CHARS);
+                            });
+                          }}
+                          onInterim={(text) => setVoiceInterim(text)}
+                          onError={(msg) => setErrorMsg(msg)}
+                          onFallbackFocus={() => corePointTextareaRef.current?.focus()}
+                        />
+                        <span className="text-xs text-[#736E64] tabular-nums">
+                          {corePoint.length} / {MAX_CORE_POINT_CHARS}
+                        </span>
+                      </div>
+                    </div>
+                    <textarea
+                      id="core-point-input"
+                      ref={corePointTextareaRef}
+                      value={corePoint}
+                      onChange={(e) => {
+                        setCorePoint(e.target.value.slice(0, MAX_CORE_POINT_CHARS));
+                        if (errorMsg) setErrorMsg(null);
                       }}
-                      onInterim={(text) => setVoiceInterim(text)}
-                      onError={(msg) => setErrorMsg(msg)}
-                      onFallbackFocus={() => corePointTextareaRef.current?.focus()}
+                      onKeyDown={(e) => {
+                        if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                          e.preventDefault();
+                          void generateComeback();
+                        }
+                      }}
+                      rows={2}
+                      placeholder={
+                        mode === "news"
+                          ? "可点「语音输入」说话转文字，或直接打字；留空则常规生成……"
+                          : "可点「语音输入」说话转文字，例如：强调我不是开不起玩笑，是对方没分寸……"
+                      }
+                      className="mt-2 w-full resize-none border border-[#D8D3C9] bg-[#FBFBF9] px-4 py-2.5 text-sm leading-relaxed text-[#181715] placeholder:text-[#9A9488] focus:border-[#C2352B] focus:bg-white focus:outline-none"
                     />
-                    <span className="text-xs text-[#736E64] tabular-nums">
-                      {corePoint.length} / {MAX_CORE_POINT_CHARS}
-                    </span>
+                    {voiceInterim && (
+                      <p className="mt-1.5 text-xs text-[#C2352B]">
+                        正在识别：{voiceInterim}
+                      </p>
+                    )}
                   </div>
-                </div>
-                <textarea
-                  id="core-point-input"
-                  ref={corePointTextareaRef}
-                  value={corePoint}
-                  onChange={(e) => {
-                    setCorePoint(e.target.value.slice(0, MAX_CORE_POINT_CHARS));
-                    if (errorMsg) setErrorMsg(null);
-                  }}
-                  onKeyDown={(e) => {
-                    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                      e.preventDefault();
-                      void generateComeback();
-                    }
-                  }}
-                  rows={2}
-                  placeholder={
-                    mode === "news"
-                      ? "可点「语音输入」说话转文字，或直接打字；留空则常规生成……"
-                      : "可点「语音输入」说话转文字，例如：强调我不是开不起玩笑，是对方没分寸……"
-                  }
-                  className="mt-2 w-full resize-none border border-[#D8D3C9] bg-[#FBFBF9] px-4 py-2.5 text-sm leading-relaxed text-[#181715] placeholder:text-[#9A9488] focus:border-[#C2352B] focus:bg-white focus:outline-none"
-                />
-                {voiceInterim && (
-                  <p className="mt-1.5 text-xs text-[#C2352B]">
-                    正在识别：{voiceInterim}
-                  </p>
-                )}
-              </div>
 
-              <div className="mt-5 grid grid-cols-1 gap-5 sm:grid-cols-2">
-                <div>
-                  <span className="block text-xs font-medium text-[#5F5B53]">
-                    回怼流派
-                  </span>
-                  <div className="mt-2 grid grid-cols-3 gap-1 bg-[#F2EFE9] p-1">
-                    {STYLE_OPTIONS.map((opt) => (
-                      <button
-                        key={opt.key}
-                        type="button"
-                        onClick={() => setStyle(opt.key)}
-                        className={`min-h-[38px] px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                          style === opt.key
-                            ? "bg-white text-[#181715] shadow-xs"
-                            : "text-[#5F5B53] hover:text-[#181715]"
-                        }`}
+                  <div className="mt-5 grid grid-cols-1 gap-5 sm:grid-cols-2">
+                    <div>
+                      <span className="block text-xs font-medium text-[#5F5B53]">
+                        回怼流派
+                      </span>
+                      <div className="mt-2 grid grid-cols-3 gap-1 bg-[#F2EFE9] p-1">
+                        {STYLE_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            onClick={() => setStyle(opt.key)}
+                            className={`min-h-[38px] px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                              style === opt.key
+                                ? "bg-white text-[#181715] shadow-xs"
+                                : "text-[#5F5B53] hover:text-[#181715]"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="relationship-select"
+                        className="block text-xs font-medium text-[#5F5B53]"
                       >
-                        {opt.label}
-                      </button>
-                    ))}
+                        对方身份
+                      </label>
+                      <select
+                        id="relationship-select"
+                        value={relationship}
+                        onChange={(e) =>
+                          setRelationship(e.target.value as RelationshipType)
+                        }
+                        className="mt-2 min-h-[46px] w-full border border-[#D8D3C9] bg-white px-3.5 py-2 text-sm text-[#181715] focus:border-[#C2352B] focus:outline-none cursor-pointer"
+                      >
+                        {RELATIONSHIP_OPTIONS.map((opt) => (
+                          <option key={opt.key} value={opt.key}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
-                </div>
 
-                <div>
-                  <label
-                    htmlFor="relationship-select"
-                    className="block text-xs font-medium text-[#5F5B53]"
-                  >
-                    对方身份
-                  </label>
-                  <select
-                    id="relationship-select"
-                    value={relationship}
-                    onChange={(e) =>
-                      setRelationship(e.target.value as RelationshipType)
-                    }
-                    className="mt-2 min-h-[46px] w-full border border-[#D8D3C9] bg-white px-3.5 py-2 text-sm text-[#181715] focus:border-[#C2352B] focus:outline-none cursor-pointer"
-                  >
-                    {RELATIONSHIP_OPTIONS.map((opt) => (
-                      <option key={opt.key} value={opt.key}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
+                  <div className="mt-5">
+                    <div className="flex items-baseline justify-between gap-4">
+                      <span className="text-xs font-medium text-[#5F5B53]">
+                        急眼程度
+                      </span>
+                      <span className="text-xs text-[#C2352B] font-medium">
+                        {INTENSITY_LABELS[intensity].label} ·{" "}
+                        <span className="font-normal text-[#6B665D]">
+                          {INTENSITY_LABELS[intensity].desc}
+                        </span>
+                      </span>
+                    </div>
+                    <div className="mt-2 grid grid-cols-3 gap-2">
+                      {[1, 2, 3].map((level) => (
+                        <button
+                          key={level}
+                          type="button"
+                          onClick={() => setIntensity(level)}
+                          className={`min-h-[40px] border px-3 py-2 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                            intensity === level
+                              ? "border-[#C2352B] bg-[#C2352B]/6 text-[#9E261E]"
+                              : "border-[#E4E0D8] bg-white text-[#5F5B53] hover:border-[#C8C2B5] hover:text-[#181715]"
+                          }`}
+                        >
+                          {level}档 · {INTENSITY_LABELS[level].label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
 
-              <div className="mt-5">
-                <div className="flex items-baseline justify-between gap-4">
-                  <span className="text-xs font-medium text-[#5F5B53]">
-                    急眼程度
-                  </span>
-                  <span className="text-xs text-[#C2352B] font-medium">
-                    {INTENSITY_LABELS[intensity].label} ·{" "}
-                    <span className="font-normal text-[#6B665D]">
-                      {INTENSITY_LABELS[intensity].desc}
-                    </span>
-                  </span>
-                </div>
-                <div className="mt-2 grid grid-cols-3 gap-2">
-                  {[1, 2, 3].map((level) => (
-                    <button
-                      key={level}
-                      type="button"
-                      onClick={() => setIntensity(level)}
-                      className={`min-h-[40px] border px-3 py-2 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                        intensity === level
-                          ? "border-[#C2352B] bg-[#C2352B]/6 text-[#9E261E]"
-                          : "border-[#E4E0D8] bg-white text-[#5F5B53] hover:border-[#C8C2B5] hover:text-[#181715]"
-                      }`}
-                    >
-                      {level}档 · {INTENSITY_LABELS[level].label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="mt-5">
-                <div className="flex items-baseline justify-between gap-4">
-                  <span className="text-xs font-medium text-[#5F5B53]">
-                    表达尺度
-                  </span>
-                  <span className="text-xs text-[#6B665D]">
-                    {TONE_OPTIONS.find((item) => item.key === tone)?.hint}
-                  </span>
-                </div>
-                <div className="mt-2 grid grid-cols-3 gap-1 bg-[#F2EFE9] p-1">
-                  {TONE_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.key}
-                      type="button"
-                      onClick={() => setTone(opt.key)}
-                      className={`min-h-[38px] px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                        tone === opt.key
-                          ? "bg-white text-[#181715] shadow-xs"
-                          : "text-[#5F5B53] hover:text-[#181715]"
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
+                  <div className="mt-5">
+                    <div className="flex items-baseline justify-between gap-4">
+                      <span className="text-xs font-medium text-[#5F5B53]">
+                        表达尺度
+                      </span>
+                      <span className="text-xs text-[#6B665D]">
+                        {TONE_OPTIONS.find((item) => item.key === tone)?.hint}
+                      </span>
+                    </div>
+                    <div className="mt-2 grid grid-cols-3 gap-1 bg-[#F2EFE9] p-1">
+                      {TONE_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          onClick={() => setTone(opt.key)}
+                          className={`min-h-[38px] px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                            tone === opt.key
+                              ? "bg-white text-[#181715] shadow-xs"
+                              : "text-[#5F5B53] hover:text-[#181715]"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
 
               {ocrNotice && (
                 <div className="mt-4 flex items-center gap-2 border border-[#B9DBC4] bg-[#F2F9F4] px-4 py-2.5 text-xs text-[#1E6B3A]">
@@ -1413,15 +1573,23 @@ export default function App() {
                   {isGenerating || isReadingUrl ? (
                     <>
                       <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
-                      <span>{isReadingUrl ? "正在读取网页…" : "正在憋大招…"}</span>
+                      <span>
+                        {isReadingUrl
+                          ? "正在读取网页…"
+                          : mode === "comfort"
+                            ? "广坤叔正在泡茶想词儿…"
+                            : "正在憋大招…"}
+                      </span>
                     </>
                   ) : (
                     <span>
-                      {mode === "news"
-                        ? "生成新闻评论"
-                        : mode === "comment"
-                          ? "生成评论回复"
-                          : "给我怼"}
+                      {mode === "comfort"
+                        ? "让广坤开解开解"
+                        : mode === "news"
+                          ? "生成新闻评论"
+                          : mode === "comment"
+                            ? "生成评论回复"
+                            : "给我怼"}
                     </span>
                   )}
                 </button>
@@ -1500,7 +1668,62 @@ export default function App() {
           </div>
         </section>
 
-        {(isGenerating || result) && (
+        {mode === "comfort" && (isGenerating || comfortResult) && (
+          <section
+            ref={resultsSectionRef}
+            className="border-t border-[#E4E0D8] py-12"
+          >
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <div>
+                <p className="text-xs text-[#6B665D]">
+                  {isGenerating ? "正在倾听与匹配权威指南" : "广坤开解 · 循证情绪支持"}
+                </p>
+                <h2 className="mt-1.5 font-display text-2xl font-bold tracking-tight text-[#181715] sm:text-3xl">
+                  {isGenerating ? "先坐稳喘口气，广坤叔马上来…" : "给你的开解与实在法子"}
+                </h2>
+              </div>
+              {!isGenerating && comfortResult && (
+                <button
+                  type="button"
+                  onClick={() => void generateComfort()}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 border border-[#D8D3C9] bg-white px-4 py-2 text-xs font-medium text-[#181715] whitespace-nowrap shrink-0 transition-colors cursor-pointer hover:bg-[#F2EFE9]"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>再唠一遍</span>
+                </button>
+              )}
+            </div>
+
+            {isGenerating ? (
+              <div className="mt-8 space-y-6">
+                <div className="h-32 bg-white border border-[#E4E0D8] p-6 animate-pulse">
+                  <div className="h-4 w-1/4 bg-[#EFECE6]" />
+                  <div className="mt-4 h-4 w-full bg-[#F2EFE9]" />
+                  <div className="mt-2 h-4 w-2/3 bg-[#F2EFE9]" />
+                </div>
+                <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                  {[0, 1].map((idx) => (
+                    <div
+                      key={idx}
+                      className="h-56 bg-white border border-[#E4E0D8] p-6 animate-pulse"
+                    >
+                      <div className="h-5 w-2/3 bg-[#EFECE6]" />
+                      <div className="mt-5 space-y-2.5">
+                        <div className="h-4 w-full bg-[#F2EFE9]" />
+                        <div className="h-4 w-11/12 bg-[#F2EFE9]" />
+                        <div className="h-4 w-4/5 bg-[#F2EFE9]" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              comfortResult && <ComfortResultView comfort={comfortResult} />
+            )}
+          </section>
+        )}
+
+        {mode !== "comfort" && (isGenerating || result) && (
           <section
             ref={resultsSectionRef}
             className="border-t border-[#E4E0D8] py-12"

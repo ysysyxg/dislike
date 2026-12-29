@@ -7,6 +7,11 @@ import net from "net";
 import path from "path";
 import { fileURLToPath } from "url";
 import { GoogleGenAI } from "@google/genai";
+import {
+  EVIDENCE_METHODS,
+  detectCrisisOrHarmRisk,
+  getEvidenceMethodById,
+} from "./src/data/evidenceMethods.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1921,6 +1926,204 @@ app.post("/api/test-provider", async (req, res) => {
     const message = err instanceof Error ? err.message : "连接测试失败";
     console.error("Error in /api/test-provider:", message);
     res.status(400).json({ error: `连接测试失败：${message.slice(0, 140)}` });
+  }
+});
+
+app.post("/api/comfort", async (req, res) => {
+  try {
+    const rawInput = typeof req.body?.input === "string" ? req.body.input.trim() : "";
+    if (!rawInput) {
+      res.status(400).json({ error: "先跟广坤叔说说心里啥事儿吧。" });
+      return;
+    }
+    if (rawInput.length > 3000) {
+      res.status(400).json({ error: "输入内容请控制在 3000 字以内。" });
+      return;
+    }
+
+    // Layer 1: Hard-coded safety / crisis gate BEFORE calling any LLM
+    const crisisType = detectCrisisOrHarmRisk(rawInput);
+    if (crisisType) {
+      const grounding = getEvidenceMethodById("who_grounding")!;
+      const breathing = getEvidenceMethodById("nhs_breathing")!;
+      const opening =
+        crisisType === "harm_others"
+          ? "听叔一句劝，气头上什么狠话狠事都别干，伤害自己、别人、小动物或者违背法纪公德的事绝对碰不得。先把这口气顺下来，实在咽不下可以联系专业人员倾诉或先离开让你火大的现场。"
+          : "孩子，听广坤叔一句实在话：你现在一定特别难受，但千万别拿自己开玩笑，也别一个人硬扛。这世界上没有过不去的坎，立刻给信得过的人或者下面这些免费专业热线打个电话，有人愿意认真听你说。";
+      res.json({
+        isCrisis: true,
+        crisisType,
+        opening,
+        reframe: "情绪最猛的那几分钟，先保证自己和身边的人都平平安安，比什么大道理都重要。",
+        methods: [
+          { ...grounding, tip: "先坐稳踩实地板，让脑子从最冲动的画面里退一步出来。" },
+          { ...breathing, tip: "跟着 5 秒吸、5 秒呼做十来遍，心跳稳下来再做任何决定。" },
+        ],
+      });
+      return;
+    }
+
+    const providerRaw = typeof req.body?.provider === "string" ? req.body.provider : "";
+    const provider = [
+      "deepseek",
+      "volcengine",
+      "aliyun",
+      "openai",
+      "gemini",
+      "xai",
+      "custom",
+    ].includes(providerRaw)
+      ? providerRaw
+      : "";
+    if (!provider) {
+      res.status(400).json({
+        error: "请先在「模型设置」中选择模型渠道并填入你的 API Key。",
+      });
+      return;
+    }
+    const customApiKeyHeader = req.headers["x-custom-api-key"];
+    const customApiKey =
+      typeof customApiKeyHeader === "string" ? customApiKeyHeader.trim() : "";
+    if (!customApiKey) {
+      res.status(400).json({
+        error: "请先在「模型设置」中填入该渠道的 API Key。",
+      });
+      return;
+    }
+    const modelName =
+      (typeof req.body?.model === "string" && req.body.model.trim()) ||
+      PROVIDER_DEFAULT_MODELS[provider] ||
+      "";
+    const customBaseUrl = typeof req.body?.baseUrl === "string" ? req.body.baseUrl.trim() : "";
+
+    // Layer 2: Strict evidence-locked prompt (LLM may ONLY choose IDs from the whitelist)
+    const whitelistSummary = EVIDENCE_METHODS.map(
+      (m) => `- id: "${m.id}" | 名称: ${m.title} | 适用: ${m.whenToUse}`
+    ).join("\n");
+
+    const systemInstruction = `你是「赛博广坤叔」——平时爱讲理斗嘴，但真见人心里堵、委屈或情绪低落时，其实是最护犊子、嘴硬心软的实在东北大叔。
+
+你必须严格遵守以下铁律：
+1. 安全底线（零容忍）：绝对不得给出、暗示或鼓励任何伤害用户自己、他人、动物，或违背社会公德良俗与法律法规的建议；不做医疗诊断，不推荐具体处方药物。
+2. 严禁编造权威背书：绝对不得自己编造论文、书籍、机构、专家名言、热线电话或网址。你只能从下方【权威方法白名单】中挑选 2～3 个最贴合用户处境的方法 id，系统会直接展示对应的真实官方来源和步骤。
+3. 语气与分寸：像懂事理又接地气的东北大叔先接住情绪（幽默但不嘲笑、温暖但不油腻、不说教），用大实话帮用户把心里的死结拆开。
+
+【权威方法白名单】（只能使用这些 id）：
+${whitelistSummary}
+
+严格只输出合法 JSON 对象（不要加解释文字或 Markdown 围栏），格式如下：
+{"opening":"40-80字暖心带点广坤式实在幽默的开场慰藉","reframe":"50-110字帮用户换个角度看问题的实在拆解","recommendations":[{"id":"白名单里的id","tip":"25-55字广坤口吻、贴合用户当前烦恼的落地小建议"}]}`;
+
+    const userPrompt = `用户现在的烦心事/低落原因：\n「${rawInput}」\n\n请先接住情绪、帮对方理清思路，并从白名单里挑 2～3 个最合适的方法给出贴合处境的小建议。`;
+
+    let jsonText = "";
+    if (provider === "gemini") {
+      const userGemini = new GoogleGenAI({
+        apiKey: customApiKey,
+        httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+      });
+      const interaction = await userGemini.interactions.create({
+        model: modelName,
+        system_instruction: systemInstruction,
+        input: userPrompt,
+        generation_config: { thinking_level: "minimal" },
+        store: false,
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: {
+            type: "object",
+            properties: {
+              opening: { type: "string" },
+              reframe: { type: "string" },
+              recommendations: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    id: { type: "string" },
+                    tip: { type: "string" },
+                  },
+                  required: ["id", "tip"],
+                },
+              },
+            },
+            required: ["opening", "reframe", "recommendations"],
+          },
+        },
+      });
+      jsonText = interaction.output_text?.trim() || "";
+    } else {
+      const endpoint = await resolveProviderEndpoint(provider, customBaseUrl);
+      jsonText = await callOpenAICompatible({
+        endpoint,
+        apiKey: customApiKey,
+        model: modelName,
+        systemInstruction,
+        userPrompt,
+        expectJson: true,
+      });
+    }
+
+    const parsed = extractFirstJsonObject(jsonText);
+    if (!parsed || typeof parsed.opening !== "string" || !parsed.opening.trim()) {
+      if (looksLikePlainTextRefusal(jsonText) || looksLikeModerationMessage(jsonText)) {
+        res.status(422).json({
+          blocked: true,
+          error: `生成内容触发了模型安全审查（${jsonText.slice(0, 90)}），可换一种表述或切换模型渠道；如需即时支持也可免费拨打国家卫健委心理援助热线 12356。`,
+        });
+        return;
+      }
+      res.status(502).json({ error: "这次没整理出来，请再试一次或切换模型渠道。" });
+      return;
+    }
+
+    // Layer 3: Strict server-side whitelist mapping — guarantees zero hallucinated sources
+    const seenIds = new Set<string>();
+    const rawRecs = Array.isArray(parsed.recommendations) ? parsed.recommendations : [];
+    const verifiedMethods = [];
+    for (const rec of rawRecs) {
+      const id = typeof rec?.id === "string" ? rec.id.trim() : "";
+      const tip = typeof rec?.tip === "string" ? rec.tip.trim().slice(0, 120) : "";
+      if (!id || seenIds.has(id)) continue;
+      const official = getEvidenceMethodById(id);
+      if (!official) continue;
+      seenIds.add(id);
+      verifiedMethods.push({
+        ...official,
+        tip,
+      });
+      if (verifiedMethods.length >= 3) break;
+    }
+
+    // Safe fallback if model returned no valid whitelist IDs
+    if (verifiedMethods.length === 0) {
+      const fallbackA = getEvidenceMethodById("who_grounding")!;
+      const fallbackB = getEvidenceMethodById("nhs_breathing")!;
+      verifiedMethods.push(
+        { ...fallbackA, tip: "先别急着把所有事一次性想通，把注意力拉回眼前这一刻。" },
+        { ...fallbackB, tip: "跟着节奏喘匀十来口气，心情会松快不少。" }
+      );
+    }
+
+    res.json({
+      isCrisis: false,
+      crisisType: null,
+      opening: parsed.opening.trim(),
+      reframe: typeof parsed.reframe === "string" ? parsed.reframe.trim() : "",
+      methods: verifiedMethods,
+    });
+  } catch (err: unknown) {
+    if (err instanceof ContentBlockedError) {
+      res.status(422).json({
+        blocked: true,
+        error: `内容触发了模型安全审查（${err.detail}）。如你此刻正感到极度困扰，请优先联系信任的人或免费拨打国家卫健委心理援助热线 12356。`,
+      });
+      return;
+    }
+    const message = err instanceof Error ? err.message : "开解失败，请稍后重试。";
+    console.error("Error in /api/comfort:", message);
+    res.status(500).json({ error: `暂时未能生成开解建议：${message.slice(0, 120)}` });
   }
 });
 
